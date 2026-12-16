@@ -330,8 +330,15 @@ class GestaltModelLM(LLaDAModelLM):
             return logits - log_denominator
         logits = logits.to(torch.float64)
         noise = torch.rand_like(logits, dtype=torch.float64)
-        gumbel = (-torch.log(noise + 1e-20)) ** temperature
-        return logits.exp() / (gumbel + 1e-20)
+        log_gumbel = temperature * torch.log(-torch.log(noise + 1e-20))
+        log_denominator = torch.logaddexp(
+            log_gumbel, torch.full_like(log_gumbel, math.log(1e-20))
+        )
+        log_result = logits - log_denominator
+        # exp() overflows to inf for large logits, collapsing argmax to index 0.
+        # Subtract a per-row constant (leaving argmax unchanged) so exp stays finite.
+        overflow_shift = (log_result.max(dim=-1, keepdim=True).values - 700).clamp_min(0)
+        return (log_result - overflow_shift).exp()
 
     def _mask_by_random_topk(self, mask_len, probs, temperature=1.0):
         """Select exactly ``mask_len`` low-confidence tokens per batch row."""
