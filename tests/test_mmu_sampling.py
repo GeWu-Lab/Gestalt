@@ -98,3 +98,14 @@ def test_mmu_gumbel_preserves_largest_distinct_float32_uniforms(monkeypatch):
     actual = fake_model("mps")._add_gumbel_noise(logits.to("mps"), 1.0)
     assert oracle.argmax(-1).tolist() == [0]
     assert actual.argmax(-1).cpu().tolist() == [0]
+
+
+def test_mmu_gumbel_cpu_stays_finite_for_large_logits(monkeypatch):
+    """Large logits must not overflow exp() into inf and collapse argmax to index 0."""
+    logits = torch.tensor([[1000.0, 1000.5, 999.0]])
+    uniforms = torch.tensor([[0.1, 0.8, 0.3]])
+    monkeypatch.setattr(torch, "rand_like", lambda value, **kwargs: uniforms.to(dtype=kwargs.get("dtype", value.dtype)))
+    actual = fake_model("cpu")._add_gumbel_noise(logits, 0.7)
+    oracle = logits.double() - 0.7 * torch.log(-torch.log(uniforms.double() + 1e-20))
+    assert torch.isfinite(actual).all()
+    assert actual.argmax(-1).tolist() == oracle.argmax(-1).tolist() == [1]
